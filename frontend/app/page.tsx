@@ -1,7 +1,7 @@
 "use client";
 
 import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
-import { Background, Controls, ReactFlow, BaseEdge, Handle, Position, getBezierPath, type EdgeProps, type NodeProps } from "@xyflow/react";
+import { Background, Controls, ReactFlow, BaseEdge, Handle, Position, getBezierPath, type EdgeProps, type EdgeTypes, type NodeProps, type NodeTypes } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { API_BASE_URL, api } from "../lib/api";
 
@@ -9,10 +9,12 @@ type TreeNode = { id: string; parent_id: string | null; label: string; summary: 
 type Conversation = { id: string; title: string; active_tokens: number; profile_summary: string };
 type TraceEvent = { event: string; payload: any };
 type Turn = { role: "user" | "assistant"; text: string; sources?: string; pending?: string[]; traceId?: string };
+type NeuralNodeData = { label: string; meta: string; root: boolean; focused: boolean; dimmed: boolean; state?: string; count?: string | number; onInspect: () => void };
+type EnergyEdgeData = { mode?: string; delay?: number };
 
-function NeuralNode({ data }: NodeProps<any>) { return <div className="neural-wrap"><Handle id="in" type="target" position={Position.Top} className="neural-handle"/><button onClick={data.onInspect} className={`neural-node ${data.root?"neural-root":""} ${data.focused?"is-focused":""} ${data.dimmed?"is-dimmed":""} ${data.state||""}`}><span className="node-orbit"/><span className="node-core"><b>{data.label}</b><small>{data.meta}</small></span><span className="node-badge">{data.count ?? "◈"}</span></button><Handle id="out" type="source" position={Position.Bottom} className="neural-handle"/></div>; }
-function EnergyEdge(props: EdgeProps<any>) { const [path]=getBezierPath(props); const mode=props.data?.mode||"idle"; const delay=`${(props.data?.delay||0)*.18}s`; return <g className={`energy-edge ${mode}`}><BaseEdge path={path} className="energy-base"/><path d={path} className="energy-travel" style={{animationDelay:delay}}/></g>; }
-const nodeTypes={neural:NeuralNode}; const edgeTypes={energy:EnergyEdge};
+function NeuralNode({ data }: NodeProps) { const node=data as NeuralNodeData; return <div className="neural-wrap"><Handle id="in" type="target" position={Position.Top} className="neural-handle"/><button onClick={node.onInspect} className={`neural-node ${node.root?"neural-root":""} ${node.focused?"is-focused":""} ${node.dimmed?"is-dimmed":""} ${node.state||""}`}><span className="node-orbit"/><span className="node-core"><b>{node.label}</b><small>{node.meta}</small></span><span className="node-badge">{node.count ?? "◈"}</span></button><Handle id="out" type="source" position={Position.Bottom} className="neural-handle"/></div>; }
+function EnergyEdge(props: EdgeProps) { const [path]=getBezierPath(props); const data=props.data as EnergyEdgeData | undefined; const mode=data?.mode||"idle"; const delay=`${(data?.delay||0)*.18}s`; return <g className={`energy-edge ${mode}`}><BaseEdge path={path} className="energy-base"/><path d={path} className="energy-travel" style={{animationDelay:delay}}/></g>; }
+const nodeTypes: NodeTypes={neural:NeuralNode}; const edgeTypes: EdgeTypes={energy:EnergyEdge};
 
 export default function TreeMind() {
   const [nodes, setNodes] = useState<TreeNode[]>([]);

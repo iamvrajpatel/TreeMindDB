@@ -1,6 +1,24 @@
-# Run Ollama and Laya Locally
+# Configure OpenAI or Run Ollama and Laya Locally
 
-TreeMindDB uses two local model systems:
+TreeMindDB uses OpenAI when `OPENAI_API_KEY` and `OPENAI_MODEL` are both configured. It calls the official Python client's Responses API for generation and uses `text-embedding-3-small` for semantic retrieval. No OpenAI base URL or embedding-model setting is required.
+
+## 1. Configure OpenAI (preferred)
+
+Copy the environment template and set only these OpenAI values:
+
+```bash
+cd /home/vrajpatel/personal/TreeMind
+cp .env.example .env
+```
+
+```dotenv
+OPENAI_API_KEY=your_api_key
+OPENAI_MODEL=your_responses_model
+```
+
+On first startup, TreeMind re-embeds existing retained chunks with OpenAI if their stored vector model or dimension differs. This sends those retained chunks to the embeddings API and can take time for a large local data directory.
+
+When neither OpenAI value is set, TreeMind uses the existing local fallback:
 
 - **Ollama** generates replies, extracts compact memory notes, and labels tree clusters.
 - **Laya** makes typed branch decisions while TreeMindDB retrieves memory from the semantic tree. It does not generate chat responses.
@@ -11,7 +29,7 @@ The following instructions target Linux and this project directory:
 cd /home/vrajpatel/personal/TreeMind
 ```
 
-## 1. Install and run Ollama
+## 2. Install and run Ollama
 
 Install Ollama with its official Linux installer:
 
@@ -41,7 +59,7 @@ ollama list
 
 If the Ollama server is running on a different host or port, set `OLLAMA_BASE_URL` accordingly; otherwise TreeMindDB uses `http://localhost:11434`.
 
-## 2. Install Laya into TreeMindDB's virtual environment
+## 3. Install Laya into TreeMindDB's virtual environment
 
 Laya runs in the backend Python process. Install it with the same interpreter that starts FastAPI:
 
@@ -80,9 +98,9 @@ PY
 
 For a CPU-only machine, Laya can be created with `device="cpu"`; it will be slower. GPU-capable PyTorch installations should follow the PyTorch selector for the correct CUDA/driver combination before installing Laya.
 
-## 3. Configure TreeMindDB
+## 4. Configure the local fallback
 
-Copy the project environment template and set the local Ollama model name:
+If OpenAI is not configured, set the local Ollama model name:
 
 ```bash
 cd /home/vrajpatel/personal/TreeMind
@@ -119,7 +137,7 @@ npm run dev
 
 Open `http://localhost:3000`.
 
-## 4. Verify TreeMindDB model status
+## 5. Verify TreeMindDB model status
 
 After the backend is running, inspect its model status:
 
@@ -130,10 +148,11 @@ curl http://127.0.0.1:8000/api/v1/chat-memory/status
 
 Expected conditions:
 
-- `generation.configured` is `true` when `OLLAMA_MODEL` is set.
-- `memory_agent_available` is `true` when the local generation provider is configured.
+- `generation.configured` is `true` when OpenAI or Ollama generation is configured.
+- `generation.provider` is `openai` when both OpenAI values are set; otherwise it is `ollama` when the local fallback is configured.
+- `memory_agent_available` is `true` when a generation provider is configured.
 - `laya.available` is `true` after Laya imports and initializes correctly.
-- `embedding.mode` is `semantic` when `nomic-embed-text` is available.
+- `embedding.mode` is `semantic` when OpenAI is configured or `nomic-embed-text` is available for the Ollama fallback.
 
 When Laya is unavailable or returns an invalid branch, TreeMindDB exposes a local semantic-routing fallback and its reason in the UI trace. When Ollama generation is unavailable, TreeMindDB retains the source but defers fact extraction.
 
@@ -141,6 +160,7 @@ When Laya is unavailable or returns an invalid branch, TreeMindDB exposes a loca
 
 | Symptom | Resolution |
 | --- | --- |
+| `OPENAI_API_KEY and OPENAI_MODEL must be configured together` | Set both OpenAI values or unset both to use the Ollama fallback. |
 | `ollama: command not found` | Re-run the Ollama installer, then open a new shell. |
 | `connection refused` on port 11434 | Start `ollama serve`, or start/enable the Ollama system service if your installation supplies one. |
 | `Laya unavailable: ModuleNotFoundError` | Run `.venv/bin/python -m pip install -U laya torch`; make sure Uvicorn is started with `.venv/bin/python` or `.venv/bin/uvicorn`. |

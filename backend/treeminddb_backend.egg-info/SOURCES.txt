@@ -17,6 +17,7 @@ app/services/chat.py
 app/services/chat_memory.py
 app/services/context_assistant.py
 app/services/context_memory.py
+app/services/embedding_migration.py
 app/services/ingestion.py
 app/services/memory.py
 app/services/personal_assistant.py
@@ -28,6 +29,7 @@ app/storage/vector_store.py
 tests/test_api.py
 tests/test_chat_memory.py
 tests/test_context_memory.py
+tests/test_openai_integration.py
 tests/test_personal_knowledge.py
 tests/test_tree_and_retrieval.py
 treeminddb_backend.egg-info/PKG-INFO

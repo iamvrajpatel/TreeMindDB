@@ -1,6 +1,6 @@
 # TreeMindDB
 
-TreeMindDB is a localhost-first personal assistant with an inspectable, hierarchical vector-memory tree. It keeps the active chat context separate from durable knowledge, uses Laya to choose relevant tree branches, and shows retrieval and synchronization paths in the UI.
+TreeMindDB is a personal assistant with an inspectable, hierarchical vector-memory tree. It keeps the active chat context separate from durable knowledge, uses Laya to choose relevant tree branches, and shows retrieval and synchronization paths in the UI.
 
 ## Run locally
 
@@ -8,8 +8,21 @@ TreeMindDB is a localhost-first personal assistant with an inspectable, hierarch
 cd /home/vrajpatel/personal/TreeMind
 python3 -m venv .venv
 .venv/bin/pip install -e './backend[test]'
-ollama pull llama3.2:3b
-ollama pull nomic-embed-text
+cp .env.example .env
+```
+
+Configure OpenAI in `.env` before starting the backend:
+
+```dotenv
+OPENAI_API_KEY=your_api_key
+OPENAI_MODEL=your_responses_model
+CONTEXT_WINDOW_TOKENS=100000
+CONTEXT_RETAIN_TOKENS=10000
+```
+
+Then start the backend:
+
+```bash
 ./scripts/start-backend.sh
 ```
 
@@ -21,15 +34,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:3000`. Configure the local models in `.env`:
-
-```dotenv
-OLLAMA_BASE_URL=http://localhost:11434
-OLLAMA_MODEL=llama3.2:3b
-OLLAMA_EMBEDDING_MODEL=nomic-embed-text
-CONTEXT_WINDOW_TOKENS=100000
-CONTEXT_RETAIN_TOKENS=10000
-```
+Open `http://localhost:3000`. TreeMind uses the official OpenAI Python client: replies, summaries, memory curation, and labels use the Responses API; semantic retrieval uses `text-embedding-3-small`. If both OpenAI values are absent, the existing Ollama generation and embedding configuration remains available as a local fallback. On first OpenAI startup, stored local vectors are automatically re-embedded from retained source text.
 
 ## How it works
 
@@ -54,7 +59,7 @@ flowchart LR
     A --> S[Checkpointed sync service]
     R --> L[Laya decision router]
     R --> E[Embedding provider]
-    S --> G[Ollama generation/curation]
+    S --> G[OpenAI Responses generation/curation]
     S --> L
     E --> VS[Binary vector segments]
     R --> DB[(SQLite metadata)]
@@ -65,7 +70,7 @@ flowchart LR
 - **View:** side-by-side chat and interactive React Flow tree. Cyan paths show retrieval; amber paths show synchronization/storage.
 - **Controllers:** validate API input and stream Server-Sent Events (SSE).
 - **Services:** answer questions, manage active context, synchronize incremental chat segments, classify facts, refresh node descriptions, and resolve conflicts.
-- **Adapters:** Ollama generation/embeddings, Laya typed-choice routing, SQLite metadata, and append-only float32 vector segments.
+- **Adapters:** OpenAI Responses generation and embeddings, optional Ollama fallback, Laya typed-choice routing, SQLite metadata, and append-only float32 vector segments.
 
 ## Chat, retrieval, and sync flow
 
@@ -121,7 +126,7 @@ Laya makes typed branch choices using each node’s label and description; it do
 ## Diagnostics
 
 - `GET /api/v1/health` — server and embedding state.
-- `GET /api/v1/models/status` — Ollama/Laya readiness and embedding mode.
+- `GET /api/v1/models/status` — active OpenAI or Ollama provider, model, Laya readiness, and embedding mode.
 - `GET /api/v1/traces` — persisted operation traces.
 - `GET /api/v1/conversations/{id}/sync-status` — synchronization checkpoint state.
 

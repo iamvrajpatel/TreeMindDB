@@ -17,7 +17,7 @@ def missing(exc:Exception):
 @router.get("/health")
 def health(c:Container=Depends(container)): return {"status":"ok","embedding_model":c.embeddings.model_id,"embedding":c.embedding_status,"laya_available":c.laya.available}
 @router.get("/models/status")
-def models(c:Container=Depends(container)): return {"embedding":{"id":c.embeddings.model_id,"dimension":c.embeddings.dimension,**c.embedding_status},"laya":{"available":c.laya.available,"state":c.laya.state,"reason":c.laya.reason,"device":c.settings.laya_device or "auto"},"generation":{"configured":not isinstance(c.generation,UnavailableGenerationProvider),"provider":"ollama" if c.settings.ollama_model else None,"model":c.settings.ollama_model,"base_url":c.settings.ollama_base_url}}
+def models(c:Container=Depends(container)): return {"embedding":{"id":c.embeddings.model_id,"dimension":c.embeddings.dimension,**c.embedding_status},"laya":{"available":c.laya.available,"state":c.laya.state,"reason":c.laya.reason,"device":c.settings.laya_device or "auto"},"generation":{"configured":not isinstance(c.generation,UnavailableGenerationProvider),"provider":getattr(c.generation,"provider_name",c.generation.__class__.__name__),"model":getattr(c.generation,"model_id",None)},"migrated_collection_ids":c.migrated_collections}
 @router.get("/config")
 def config(): return {"cors_origins":os.getenv("CORS_ORIGINS","http://localhost:3000"),"max_upload_bytes":25*1024*1024}
 

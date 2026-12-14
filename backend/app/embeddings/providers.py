@@ -53,3 +53,33 @@ class OllamaEmbeddingProvider:
         if matrix.ndim != 2 or matrix.shape[1] == 0:
             raise ValueError("Ollama returned empty embeddings")
         return matrix / np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)
+
+
+class OpenAIEmbeddingProvider:
+    """Adapter for OpenAI's embeddings API with TreeMind's normalized-vector invariant."""
+
+    model_id = "text-embedding-3-small"
+    dimension = 1536
+
+    def __init__(self, client, batch_size: int = 100):
+        self.client = client
+        self.batch_size = batch_size
+
+    def embed(self, texts: Sequence[str]) -> np.ndarray:
+        if not texts:
+            return np.empty((0, self.dimension), dtype=np.float32)
+
+        batches = []
+        for start in range(0, len(texts), self.batch_size):
+            batch = list(texts[start:start + self.batch_size])
+            response = self.client.embeddings.create(model=self.model_id, input=batch, encoding_format="float")
+            data = sorted(getattr(response, "data", []), key=lambda item: item.index)
+            if len(data) != len(batch) or [item.index for item in data] != list(range(len(batch))):
+                raise ValueError("OpenAI returned an invalid embedding response")
+            vectors = np.asarray([item.embedding for item in data], dtype=np.float32)
+            if vectors.ndim != 2 or vectors.shape[1] != self.dimension:
+                raise ValueError("OpenAI returned embeddings with an unexpected dimension")
+            batches.append(vectors)
+
+        matrix = np.vstack(batches)
+        return matrix / np.maximum(np.linalg.norm(matrix, axis=1, keepdims=True), 1e-12)

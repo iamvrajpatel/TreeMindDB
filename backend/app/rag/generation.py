@@ -1,18 +1,44 @@
-"""Generation adapters deliberately isolate provider-specific HTTP/API behavior."""
+"""Generation adapters deliberately isolate provider-specific API behavior."""
 from __future__ import annotations
 import os
 import httpx
 
 class UnavailableGenerationProvider:
+    provider_name = "unavailable"
+    model_id = None
+
     def generate(self, prompt: str) -> str:
         raise RuntimeError("No generation provider is configured")
 
 class OllamaGenerationProvider:
-    def __init__(self, model: str, base_url: str | None = None): self.model=model; self.base_url=(base_url or os.getenv("OLLAMA_BASE_URL","http://localhost:11434")).rstrip("/")
-    def generate(self, prompt: str) -> str:
-        response=httpx.post(f"{self.base_url}/api/generate",json={"model":self.model,"prompt":prompt,"stream":False},timeout=60); response.raise_for_status(); return response.json()["response"]
+    provider_name = "ollama"
 
-class OpenAICompatibleGenerationProvider:
-    def __init__(self, model: str, base_url: str, api_key: str): self.model,self.base_url,self.api_key=model,base_url.rstrip("/"),api_key
+    def __init__(self, model: str, base_url: str | None = None):
+        self.model_id = model
+        self.base_url = (base_url or os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")).rstrip("/")
+
     def generate(self, prompt: str) -> str:
-        response=httpx.post(f"{self.base_url}/chat/completions",headers={"Authorization":f"Bearer {self.api_key}"},json={"model":self.model,"messages":[{"role":"user","content":prompt}]},timeout=60); response.raise_for_status(); return response.json()["choices"][0]["message"]["content"]
+        response = httpx.post(
+            f"{self.base_url}/api/generate",
+            json={"model": self.model_id, "prompt": prompt, "stream": False},
+            timeout=60,
+        )
+        response.raise_for_status()
+        return response.json()["response"]
+
+
+class OpenAIResponsesGenerationProvider:
+    """Adapter for the official OpenAI Responses API."""
+
+    provider_name = "openai"
+
+    def __init__(self, client, model: str):
+        self.client = client
+        self.model_id = model
+
+    def generate(self, prompt: str) -> str:
+        response = self.client.responses.create(model=self.model_id, input=prompt)
+        output = getattr(response, "output_text", None)
+        if not isinstance(output, str) or not output.strip():
+            raise RuntimeError("OpenAI Responses API returned no text output")
+        return output

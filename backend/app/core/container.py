@@ -2,14 +2,15 @@ from __future__ import annotations
 from pathlib import Path
 from app.storage.repository import SqliteTreeRepository
 from app.storage.vector_store import BinaryVectorStore
-from app.embeddings.providers import DeterministicEmbeddingProvider, OllamaEmbeddingProvider
+from app.embeddings.providers import DeterministicEmbeddingProvider, OllamaEmbeddingProvider, OpenAIEmbeddingProvider
 from app.ingestion.extractors import SafeTextExtractor
 from app.services.tree_builder import HierarchicalKMeansBuilder
 from app.services.ingestion import IngestionService
+from app.services.embedding_migration import EmbeddingMigrationService
 from app.services.retrieval import RetrievalService
 from app.routing.routers import CentroidRouter,LayaDecisionRouter
 from app.core.settings import Settings
-from app.rag.generation import UnavailableGenerationProvider, OllamaGenerationProvider, OpenAICompatibleGenerationProvider
+from app.rag.generation import UnavailableGenerationProvider, OllamaGenerationProvider, OpenAIResponsesGenerationProvider
 from app.services.chat import ChatService
 from app.services.chat_memory import ChatMemoryService
 from app.services.memory import MemoryAgent, ClusterLabeler
@@ -17,32 +18,48 @@ from app.services.personal_knowledge import PersonalKnowledgeService
 from app.services.personal_assistant import PersonalAssistantService
 from app.services.context_memory import ActiveContextService
 from app.services.context_assistant import ContextFirstAssistant
-import os
 from dataclasses import replace
 
 class Container:
-    def __init__(self, data_dir:str | None = None, settings: Settings | None = None):
+    def __init__(self, data_dir:str | None = None, settings: Settings | None = None, openai_client_factory=None):
         self.settings=settings or Settings.load(); path=Path(data_dir) if data_dir else self.settings.data_dir; path.mkdir(parents=True,exist_ok=True)
         self.repository=SqliteTreeRepository(str(path/"treemind.db"))
-        self.embedding_status={"mode":"demo","reason":"No OLLAMA_EMBEDDING_MODEL configured"}
+        self.openai_client = None
+        self.embedding_status={"mode":"demo","reason":"No semantic embedding provider configured"}
         # Explicit data directories are used by the deterministic demo/test
         # adapter. The normal application runtime (no override) uses Ollama.
-        if self.settings.ollama_embedding_model and data_dir is None:
+        if self.settings.openai_api_key:
+            self.openai_client = self._create_openai_client(openai_client_factory)
+            self.embeddings = OpenAIEmbeddingProvider(self.openai_client)
+            self.generation = OpenAIResponsesGenerationProvider(self.openai_client, self.settings.openai_model)
+            self.embedding_status = {"mode":"semantic","reason":None}
+        elif self.settings.ollama_embedding_model and data_dir is None:
             try:
                 self.embeddings=OllamaEmbeddingProvider(self.settings.ollama_embedding_model,self.settings.ollama_base_url)
                 self.embedding_status={"mode":"semantic","reason":None}
             except Exception as exc:
                 self.embeddings=DeterministicEmbeddingProvider()
                 self.embedding_status={"mode":"degraded","reason":f"Ollama embeddings unavailable: {exc.__class__.__name__}"}
-        else:self.embeddings=DeterministicEmbeddingProvider()
+        else:
+            self.embeddings=DeterministicEmbeddingProvider()
         self.vectors=BinaryVectorStore(str(path/"vectors")); self.laya=LayaDecisionRouter(self.settings)
+        self.embedding_migration = EmbeddingMigrationService(
+            self.repository,
+            self.vectors,
+            self.embeddings,
+            HierarchicalKMeansBuilder(),
+        )
+        self.migrated_collections = (
+            self.embedding_migration.migrate_incompatible_collections()
+            if self.settings.openai_api_key
+            else []
+        )
         self.ingestion=IngestionService(self.repository,self.vectors,self.embeddings,SafeTextExtractor(),HierarchicalKMeansBuilder())
         self.retrieval=RetrievalService(self.repository,self.vectors,self.embeddings,CentroidRouter(),self.laya)
-        if self.settings.ollama_model:
+        if not self.settings.openai_api_key and self.settings.ollama_model:
             self.generation=OllamaGenerationProvider(self.settings.ollama_model,self.settings.ollama_base_url)
-        elif os.getenv("OPENAI_COMPATIBLE_MODEL") and os.getenv("OPENAI_COMPATIBLE_BASE_URL") and os.getenv("OPENAI_COMPATIBLE_API_KEY"):
-            self.generation=OpenAICompatibleGenerationProvider(os.environ["OPENAI_COMPATIBLE_MODEL"],os.environ["OPENAI_COMPATIBLE_BASE_URL"],os.environ["OPENAI_COMPATIBLE_API_KEY"])
-        else: self.generation=UnavailableGenerationProvider()
+        elif not self.settings.openai_api_key:
+            self.generation=UnavailableGenerationProvider()
         self.chat=ChatService(self.retrieval,self.generation)
         self.chat_memory_collection=self._embedding_collection("chat-memory",branching_factor=3,max_leaf_size=4,minimum_split_size=2)
         # Chat memory should form inspectable branches after a handful of durable notes, not 128.
@@ -60,6 +77,12 @@ class Container:
         self.personal_assistant=PersonalAssistantService(self.personal_knowledge)
         self.active_context=ActiveContextService(self.context_collection.id,self.repository,self.vectors,self.embeddings,self.generation,self.settings.context_window_tokens,self.settings.context_retain_tokens)
         self.context_assistant=ContextFirstAssistant(self.active_context,self.personal_knowledge,self.generation)
+
+    def _create_openai_client(self, factory):
+        if factory is None:
+            from openai import OpenAI
+            factory = OpenAI
+        return factory(api_key=self.settings.openai_api_key)
 
     def _embedding_collection(self, name: str, **config):
         collection=self.repository.get_or_create_collection(name,embedding_model=self.embeddings.model_id,embedding_dimension=self.embeddings.dimension,**config)

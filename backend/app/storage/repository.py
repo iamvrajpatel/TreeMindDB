@@ -47,6 +47,16 @@ class SqliteTreeRepository:
     def update_collection_config(self, collection: CollectionConfig) -> CollectionConfig:
         with self.conn:self.conn.execute("UPDATE collections SET config=? WHERE id=?",(json.dumps(collection.__dict__),collection.id))
         return collection
+    def replace_collection_embeddings(self, collection: CollectionConfig, offsets: dict[str, int], nodes: Iterable[TreeNode], memberships: dict[str,list[str]]) -> CollectionConfig:
+        """Atomically switch collection metadata, vector offsets, and retrieval tree."""
+        with self.conn:
+            self.conn.execute("UPDATE collections SET config=? WHERE id=?", (json.dumps(collection.__dict__), collection.id))
+            self.conn.executemany("UPDATE vectors SET offset=? WHERE id=?", ((offset, vector_id) for vector_id, offset in offsets.items()))
+            self.conn.execute("DELETE FROM nodes WHERE collection_id=?", (collection.id,))
+            for node in nodes:
+                self.conn.execute("INSERT INTO nodes VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (node.id,node.collection_id,node.parent_id,node.node_type,node.depth,json.dumps(node.child_ids),json.dumps(node.centroid),node.vector_count,node.document_count,node.radius,node.summary,node.label))
+            self.conn.executemany("INSERT INTO memberships VALUES (?,?)", ((node_id, vector_id) for node_id, vector_ids in memberships.items() for vector_id in vector_ids))
+        return collection
     def get_collection(self, collection_id: str):
         row = self.conn.execute("SELECT config FROM collections WHERE id=?", (collection_id,)).fetchone(); return CollectionConfig(**json.loads(row[0])) if row else None
     def insert_document(self, collection_id: str, name: str, content_hash: str, chunks: list[tuple[str,int|None,int]], offsets: list[int]) -> tuple[str, list[str]]:
