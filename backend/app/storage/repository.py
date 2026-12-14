@@ -8,7 +8,7 @@ from app.domain.models import CollectionConfig, TreeNode, NodeType
 SCHEMA = """
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,config TEXT NOT NULL,created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,name TEXT NOT NULL,content_hash TEXT NOT NULL,created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,name TEXT NOT NULL,content_hash TEXT NOT NULL,storage_kind TEXT NOT NULL DEFAULT 'source',created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,text TEXT NOT NULL,position INTEGER NOT NULL,page INTEGER,token_count INTEGER NOT NULL,metadata TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vectors (id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,chunk_id TEXT NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,offset INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,parent_id TEXT,node_type TEXT NOT NULL,depth INTEGER NOT NULL,child_ids TEXT NOT NULL,centroid TEXT NOT NULL,vector_count INTEGER NOT NULL,document_count INTEGER NOT NULL,radius REAL NOT NULL,summary TEXT NOT NULL,label TEXT);
@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS context_segments (id TEXT PRIMARY KEY,conversation_id
 CREATE INDEX IF NOT EXISTS idx_context_segments_active ON context_segments(active,conversation_id,sequence);
 CREATE TABLE IF NOT EXISTS operation_traces (id TEXT PRIMARY KEY,conversation_id TEXT,operation_type TEXT NOT NULL,status TEXT NOT NULL,events TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS conversation_syncs (conversation_id TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,last_sequence INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL DEFAULT 'idle',updated_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS api_token_usage (id TEXT PRIMARY KEY,provider TEXT NOT NULL,request_type TEXT NOT NULL,category TEXT NOT NULL,operation TEXT NOT NULL,model TEXT NOT NULL,input_tokens INTEGER NOT NULL,output_tokens INTEGER NOT NULL,total_tokens INTEGER NOT NULL,cached_input_tokens INTEGER NOT NULL DEFAULT 0,reasoning_tokens INTEGER NOT NULL DEFAULT 0,created_at TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS idx_api_token_usage_type ON api_token_usage(request_type,category,created_at);
 """
 
 class SqliteTreeRepository:
@@ -36,6 +38,11 @@ class SqliteTreeRepository:
         columns={row["name"] for row in self.conn.execute("PRAGMA table_info(personal_items)")}
         if "source_document_id" not in columns:self.conn.execute("ALTER TABLE personal_items ADD COLUMN source_document_id TEXT")
         if "source_excerpt" not in columns:self.conn.execute("ALTER TABLE personal_items ADD COLUMN source_excerpt TEXT NOT NULL DEFAULT ''")
+        document_columns={row["name"] for row in self.conn.execute("PRAGMA table_info(documents)")}
+        if "storage_kind" not in document_columns:
+            self.conn.execute("ALTER TABLE documents ADD COLUMN storage_kind TEXT NOT NULL DEFAULT 'source'")
+            self.conn.execute("UPDATE documents SET storage_kind='durable_fact' WHERE name='personal-fact.md'")
+            self.conn.execute("UPDATE documents SET storage_kind='active_context' WHERE name='active-context.md'")
     @staticmethod
     def _now(): return datetime.now(timezone.utc).isoformat()
     def create_collection(self, name: str, **config) -> CollectionConfig:
@@ -59,10 +66,10 @@ class SqliteTreeRepository:
         return collection
     def get_collection(self, collection_id: str):
         row = self.conn.execute("SELECT config FROM collections WHERE id=?", (collection_id,)).fetchone(); return CollectionConfig(**json.loads(row[0])) if row else None
-    def insert_document(self, collection_id: str, name: str, content_hash: str, chunks: list[tuple[str,int|None,int]], offsets: list[int]) -> tuple[str, list[str]]:
+    def insert_document(self, collection_id: str, name: str, content_hash: str, chunks: list[tuple[str,int|None,int]], offsets: list[int], storage_kind: str = "source") -> tuple[str, list[str]]:
         doc_id = str(uuid.uuid4()); ids=[]
         with self.conn:
-            self.conn.execute("INSERT INTO documents VALUES (?,?,?,?,?)", (doc_id,collection_id,name,content_hash,self._now()))
+            self.conn.execute("INSERT INTO documents (id,collection_id,name,content_hash,storage_kind,created_at) VALUES (?,?,?,?,?,?)", (doc_id,collection_id,name,content_hash,storage_kind,self._now()))
             for pos, ((text,page,tokens), offset) in enumerate(zip(chunks, offsets)):
                 chunk_id, vector_id = str(uuid.uuid4()), str(uuid.uuid4()); ids.append(chunk_id)
                 self.conn.execute("INSERT INTO chunks VALUES (?,?,?,?,?,?,?)", (chunk_id,doc_id,text,pos,page,tokens,"{}"))
@@ -91,6 +98,46 @@ class SqliteTreeRepository:
     def stats(self, collection_id: str):
         q=lambda sql:self.conn.execute(sql,(collection_id,)).fetchone()[0]
         return {"documents":q("SELECT count(*) FROM documents WHERE collection_id=?"),"vectors":q("SELECT count(*) FROM vectors WHERE collection_id=? AND active=1"),"nodes":q("SELECT count(*) FROM nodes WHERE collection_id=?"),"leaves":q("SELECT count(*) FROM nodes WHERE collection_id=? AND node_type='leaf'")}
+    def record_api_token_usage(self, usage):
+        with self.conn:
+            self.conn.execute(
+                "INSERT INTO api_token_usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                (str(uuid.uuid4()), usage.provider, usage.request_type, usage.category, usage.operation, usage.model,
+                 usage.input_tokens, usage.output_tokens, usage.total_tokens, usage.cached_input_tokens,
+                 usage.reasoning_tokens, self._now()),
+            )
+    def api_token_usage_totals(self):
+        rows = self.conn.execute(
+            "SELECT request_type,category,COUNT(*) requests,COALESCE(SUM(input_tokens),0) input_tokens,"
+            "COALESCE(SUM(output_tokens),0) output_tokens,COALESCE(SUM(total_tokens),0) total_tokens,"
+            "COALESCE(SUM(cached_input_tokens),0) cached_input_tokens,COALESCE(SUM(reasoning_tokens),0) reasoning_tokens "
+            "FROM api_token_usage GROUP BY request_type,category"
+        )
+        return [dict(row) for row in rows]
+    def api_token_usage_bounds(self):
+        row = self.conn.execute("SELECT MIN(created_at) first_recorded_at,MAX(created_at) last_recorded_at FROM api_token_usage").fetchone()
+        return dict(row)
+    def storage_texts(self, personal_collection_id: str, context_collection_id: str):
+        def texts(sql, params):
+            return [row[0] for row in self.conn.execute(sql, params)]
+        return {
+            "durable_facts": texts(
+                "SELECT c.text FROM personal_items p JOIN chunks c ON c.id=p.chunk_id "
+                "WHERE p.collection_id=? AND p.status='current'", (personal_collection_id,)
+            ),
+            "sources": texts(
+                "SELECT c.text FROM documents d JOIN chunks c ON c.document_id=d.id "
+                "WHERE d.collection_id=? AND d.storage_kind='source'", (personal_collection_id,)
+            ),
+            "active_context": texts(
+                "SELECT text FROM context_segments WHERE active=1 AND chunk_id IN "
+                "(SELECT id FROM chunks WHERE document_id IN (SELECT id FROM documents WHERE collection_id=?))", (context_collection_id,)
+            ),
+            "archived_context": texts(
+                "SELECT text FROM context_segments WHERE active=0 AND chunk_id IN "
+                "(SELECT id FROM chunks WHERE document_id IN (SELECT id FROM documents WHERE collection_id=?))", (context_collection_id,)
+            ),
+        }
     def delete_document(self, collection_id: str, document_id: str) -> bool:
         with self.conn:
             row=self.conn.execute("SELECT id FROM documents WHERE id=? AND collection_id=?",(document_id,collection_id)).fetchone()

@@ -2,6 +2,10 @@
 
 TreeMindDB is a personal assistant with an inspectable, hierarchical vector-memory tree. It keeps the active chat context separate from durable knowledge, uses Laya to choose relevant tree branches, and shows retrieval and synchronization paths in the UI.
 
+![TreeMindDB notes workspace showing the personal knowledge graph, assistant chat, and token-usage breakdown](docs/images/treemind-workspace.png)
+
+The Notes workspace makes personal memory inspectable: explore the graph, ask a question in the assistant drawer, and open Usage to see all-time OpenAI generation and embedding tokens alongside the current tokens stored in facts, sources, and conversation context.
+
 ## Run locally
 
 ```bash
@@ -51,6 +55,8 @@ The tree has one shared **Current Context** root. Its dynamic child branches rep
 
 ## Architecture
 
+![TreeMindDB architecture: Next.js workspace, FastAPI assistant services, OpenAI generation and embeddings, Laya routing, SQLite metadata, vector segments, and token history](docs/images/treemind-architecture.png)
+
 ```mermaid
 flowchart LR
     V[Next.js view] --> C[FastAPI controllers]
@@ -67,12 +73,14 @@ flowchart LR
     VS --> DB
 ```
 
-- **View:** side-by-side chat and interactive React Flow tree. Cyan paths show retrieval; amber paths show synchronization/storage.
+- **View:** interactive React Flow notes workspace with assistant and token-usage drawers. Cyan paths show retrieval; purple paths show synchronization/storage.
 - **Controllers:** validate API input and stream Server-Sent Events (SSE).
 - **Services:** answer questions, manage active context, synchronize incremental chat segments, classify facts, refresh node descriptions, and resolve conflicts.
 - **Adapters:** OpenAI Responses generation and embeddings, optional Ollama fallback, Laya typed-choice routing, SQLite metadata, and append-only float32 vector segments.
 
 ## Chat, retrieval, and sync flow
+
+![TreeMindDB memory lifecycle from active context through parallel retrieval, durable-fact synchronization, embedding and routing, then evidence-backed answers](docs/images/treemind-memory-lifecycle.png)
 
 ```mermaid
 sequenceDiagram
@@ -127,6 +135,7 @@ Laya makes typed branch choices using each node’s label and description; it do
 
 - `GET /api/v1/health` — server and embedding state.
 - `GET /api/v1/models/status` — active OpenAI or Ollama provider, model, Laya readiness, and embedding mode.
+- `GET /api/v1/usage` — persistent OpenAI response and embedding tokens plus the current local storage-token breakdown.
 - `GET /api/v1/traces` — persisted operation traces.
 - `GET /api/v1/conversations/{id}/sync-status` — synchronization checkpoint state.
 

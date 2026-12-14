@@ -3,7 +3,7 @@ from app.services.context_memory import ActiveContextService
 from app.services.personal_knowledge import PersonalKnowledgeService
 
 class FakeGeneration:
-    def generate(self, prompt):
+    def generate(self, prompt, **_):
         if "Return JSON only: {\"sufficient\"" in prompt: return '{"sufficient": true}'
         if "private personal knowledge tree" in prompt: return '[{"path":["Projects","TreeMindDB"],"kind":"project","topic":"TreeMindDB","content":"TreeMindDB is a personal memory project.","fact_key":"project:treeminddb"}]'
         return "Active profile summary."

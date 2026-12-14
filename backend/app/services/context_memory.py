@@ -16,7 +16,7 @@ class ContextEvidenceAssessor:
         sample="\n".join(f"[{hit.role}] {hit.text}" for hit in evidence[:8])
         prompt=("Return JSON only: {\"sufficient\": true|false}. Is the supplied active conversation evidence enough to answer the query without outside personal knowledge? "
                 "Use true only when it directly supports a useful answer.\n\nQuery: "+query+"\nEvidence:\n"+sample)
-        try:return bool(json.loads(self.generation.generate(prompt))["sufficient"])
+        try:return bool(json.loads(self.generation.generate(prompt, usage_category="tree_processing", usage_operation="context_assessment"))["sufficient"])
         except Exception:return False
 
 class ActiveContextService:
@@ -27,7 +27,7 @@ class ActiveContextService:
         return self.repository.conversation(conversation_id) or self.repository.create_conversation()
     def append(self, conversation_id: str, role: str, text: str):
         count=self.counter.count(text); vector=self.embedding.embed([text]); offset=self.vectors.append(self.collection_id,vector)[0]
-        _,chunks=self.repository.insert_document(self.collection_id,"active-context.md",hashlib.sha256((conversation_id+role+text).encode()).hexdigest(),[(text,None,count)],[offset])
+        _,chunks=self.repository.insert_document(self.collection_id,"active-context.md",hashlib.sha256((conversation_id+role+text).encode()).hexdigest(),[(text,None,count)],[offset],storage_kind="active_context")
         segment_id=self.repository.add_context_segment(conversation_id,chunks[0],role,text,count)
         conversation=self.repository.conversation(conversation_id); self.repository.update_conversation(conversation_id,active_tokens=conversation.active_tokens+count)
         return segment_id,count
@@ -63,5 +63,5 @@ class ActiveContextService:
         if not texts:return "Active context reset; knowledge was stored in the personal tree."
         if isinstance(self.generation,UnavailableGenerationProvider):return "Active conversation context retained."
         prompt="Summarize the active conversation context in at most 120 words. Keep only current topic, user goals, constraints, and unresolved questions.\n\n"+"\n".join(texts)
-        try:return self.generation.generate(prompt)[:1000]
+        try:return self.generation.generate(prompt, usage_category="tree_processing", usage_operation="context_summary")[:1000]
         except Exception:return "Active conversation context retained."

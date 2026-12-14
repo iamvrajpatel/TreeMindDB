@@ -3,6 +3,8 @@ import hashlib
 from collections.abc import Sequence
 import httpx
 import numpy as np
+from app.domain.usage import ApiTokenUsage
+from app.services.usage import NullUsageRecorder
 
 class DeterministicEmbeddingProvider:
     """Offline embedding for tests/demo. It is a real repeatable transform, not fake retrieval."""
@@ -61,9 +63,10 @@ class OpenAIEmbeddingProvider:
     model_id = "text-embedding-3-small"
     dimension = 1536
 
-    def __init__(self, client, batch_size: int = 100):
+    def __init__(self, client, batch_size: int = 100, usage_recorder=None):
         self.client = client
         self.batch_size = batch_size
+        self.usage_recorder = usage_recorder or NullUsageRecorder()
 
     def embed(self, texts: Sequence[str]) -> np.ndarray:
         if not texts:
@@ -73,6 +76,18 @@ class OpenAIEmbeddingProvider:
         for start in range(0, len(texts), self.batch_size):
             batch = list(texts[start:start + self.batch_size])
             response = self.client.embeddings.create(model=self.model_id, input=batch, encoding_format="float")
+            usage = getattr(response, "usage", None)
+            if usage is not None:
+                self.usage_recorder.record(ApiTokenUsage(
+                    provider="openai",
+                    request_type="embedding",
+                    category="embeddings",
+                    operation="embedding",
+                    model=self.model_id,
+                    input_tokens=int(getattr(usage, "prompt_tokens", 0) or 0),
+                    output_tokens=0,
+                    total_tokens=int(getattr(usage, "total_tokens", 0) or 0),
+                ))
             data = sorted(getattr(response, "data", []), key=lambda item: item.index)
             if len(data) != len(batch) or [item.index for item in data] != list(range(len(batch))):
                 raise ValueError("OpenAI returned an invalid embedding response")

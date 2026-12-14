@@ -9,7 +9,7 @@ from app.core.container import Container
 from app.core.settings import Settings
 from app.domain.models import SearchMode
 from app.rag.generation import OpenAIResponsesGenerationProvider
-from app.api.routes import models
+from app.api.routes import models, usage as usage_route
 
 
 class FakeResponses:
@@ -18,7 +18,16 @@ class FakeResponses:
 
     def create(self, **kwargs):
         self.calls.append(kwargs)
-        return SimpleNamespace(output_text="OpenAI reply")
+        return SimpleNamespace(
+            output_text="OpenAI reply",
+            usage=SimpleNamespace(
+                input_tokens=11,
+                output_tokens=7,
+                total_tokens=18,
+                input_tokens_details=SimpleNamespace(cached_tokens=2),
+                output_tokens_details=SimpleNamespace(reasoning_tokens=3),
+            ),
+        )
 
 
 class FakeEmbeddings:
@@ -32,7 +41,7 @@ class FakeEmbeddings:
             vector = np.zeros(1536, dtype=np.float32)
             vector[sum(text.encode()) % 1536] = index + 1
             data.append(SimpleNamespace(index=index, embedding=vector.tolist()))
-        return SimpleNamespace(data=list(reversed(data)))
+        return SimpleNamespace(data=list(reversed(data)), usage=SimpleNamespace(prompt_tokens=5, total_tokens=5))
 
 
 class FakeOpenAI:
@@ -123,6 +132,48 @@ def test_openai_is_preferred_and_uses_official_embedding_api(tmp_path, monkeypat
         "input": ["first", "second"],
         "encoding_format": "float",
     }
+
+
+def test_usage_summary_records_generation_and_embedding_tokens(tmp_path, monkeypatch):
+    disable_laya(monkeypatch)
+    clients = []
+    container = Container(str(tmp_path), openai_settings(tmp_path), fake_openai_factory(clients))
+
+    container.generation.generate("answer", usage_category="chat_response", usage_operation="personal_assistant_answer")
+    container.generation.generate("store", usage_category="tree_processing", usage_operation="fact_extraction")
+    container.embeddings.embed(["fact text"])
+
+    summary = usage_route(container)
+    assert summary["api"]["generation"]["chat_response"]["total_tokens"] == 18
+    assert summary["api"]["generation"]["tree_processing"]["total_tokens"] == 18
+    assert summary["api"]["embeddings"]["input_tokens"] == 5
+    assert summary["api"]["total"]["total_tokens"] == 41
+    assert summary["api"]["generation"]["chat_response"]["cached_input_tokens"] == 2
+    assert summary["api"]["generation"]["chat_response"]["reasoning_tokens"] == 3
+
+
+def test_usage_summary_separates_current_storage_categories(tmp_path, monkeypatch):
+    disable_laya(monkeypatch)
+    container = Container(str(tmp_path), local_settings(tmp_path))
+    container.personal_knowledge.persist_source("The source document is retained.", "resume.md")
+    container.personal_knowledge.persist_items([{
+        "path": ["Projects"],
+        "kind": "project",
+        "topic": "TreeMind",
+        "content": "TreeMind stores personal knowledge.",
+        "fact_key": "project:treemind",
+    }])
+    conversation = container.active_context.get_or_create(None)
+    archived = container.active_context.append(conversation.id, "user", "This turn will be archived.")[0]
+    container.active_context.append(conversation.id, "assistant", "This turn remains active.")
+    container.repository.archive_context_segments([archived])
+
+    summary = usage_route(container)
+    assert summary["openai_configured"] is False
+    assert summary["stored"]["durable_facts"]["tokens"] > 0
+    assert summary["stored"]["sources"]["tokens"] > 0
+    assert summary["stored"]["active_context"]["tokens"] > 0
+    assert summary["stored"]["archived_context"]["tokens"] > 0
 
 
 def test_openai_startup_reembeds_existing_vectors(tmp_path, monkeypatch):

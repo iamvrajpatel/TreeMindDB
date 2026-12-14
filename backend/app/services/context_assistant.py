@@ -103,6 +103,6 @@ class ContextFirstAssistant:
             f"Active context:\n{context}\n\nPersonal tree:\n{tree}\n\nUser: {query}"
         )
         try:
-            return self.generation.generate(prompt)
+            return self.generation.generate(prompt, usage_category="chat_response", usage_operation="personal_assistant_answer")
         except Exception as exc:
             return f"Local model generation failed: {exc.__class__.__name__}."

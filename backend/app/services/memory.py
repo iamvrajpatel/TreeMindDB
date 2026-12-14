@@ -14,7 +14,7 @@ class MemoryAgent:
                 "kind (fact|preference|decision|constraint|project), topic (short string), and content (one concise bullet). "
                 "Exclude greetings, questions with no answer, repetition, and transient chatter.\n\n"
                 f"User: {user_message}\nAssistant: {assistant_reply}")
-        try: raw=self.generation.generate(prompt); data=json.loads(self._json_array(raw))
+        try: raw=self.generation.generate(prompt, usage_category="tree_processing", usage_operation="memory_extraction"); data=json.loads(self._json_array(raw))
         except Exception: return []
         valid=[]
         for item in data if isinstance(data,list) else []:
@@ -37,7 +37,7 @@ class ClusterLabeler:
         prompt=("Create a JSON object with `label` (max 6 words) and `summary` (one sentence) that describes these related chat memory notes. "
                 f"Tree depth: {depth}. Notes: {examples}")
         try:
-            parsed=json.loads(self.generation.generate(prompt)); return (str(parsed["label"])[:60],str(parsed["summary"])[:280])
+            parsed=json.loads(self.generation.generate(prompt, usage_category="tree_processing", usage_operation="node_label")); return (str(parsed["label"])[:60],str(parsed["summary"])[:280])
         except Exception:
             return (notes[0]["topic"][:60],f"Memory about {notes[0]['topic']} ({len(notes)} notes).")
     def apply(self, nodes, memberships, repository):

@@ -44,7 +44,7 @@ class KnowledgeCurator:
             "Split any information-rich source into concise atomic facts rather than one broad summary.\n\nSOURCE:\n" + source_text
         )
         try:
-            return self._validated(json.loads(self._array(self.generation.generate(prompt))))
+            return self._validated(json.loads(self._array(self.generation.generate(prompt, usage_category="tree_processing", usage_operation="fact_extraction"))))
         except Exception:
             return []
 
@@ -191,7 +191,7 @@ class PersonalKnowledgeService:
                 continue
             text = f"[{item['kind']}] {item['topic']}: {item['content']}"
             offset = self.vectors.append(self.collection_id, self.embedding.embed([text]))[0]
-            _, chunks = self.repository.insert_document(self.collection_id, "personal-fact.md", hashlib.sha256(text.encode()).hexdigest(), [(text, None, len(text.split()))], [offset])
+            _, chunks = self.repository.insert_document(self.collection_id, "personal-fact.md", hashlib.sha256(text.encode()).hexdigest(), [(text, None, len(text.split()))], [offset], storage_kind="durable_fact")
             added.append(self.repository.insert_personal_item(self.collection_id, node.id, chunks[0], item, source_document_id=source_document_id, source_excerpt=source_text[:1200]))
             self._refresh_node(node.id)
         return created_nodes, added, pending
@@ -241,7 +241,7 @@ class PersonalKnowledgeService:
             item = {key: update[key] for key in ("kind", "topic", "content", "fact_key")}
             text = f"[{item['kind']}] {item['topic']}: {item['content']}"
             offset = self.vectors.append(self.collection_id, self.embedding.embed([text]))[0]
-            _, chunks = self.repository.insert_document(self.collection_id, "personal-fact.md", hashlib.sha256(text.encode()).hexdigest(), [(text, None, len(text.split()))], [offset])
+            _, chunks = self.repository.insert_document(self.collection_id, "personal-fact.md", hashlib.sha256(text.encode()).hexdigest(), [(text, None, len(text.split()))], [offset], storage_kind="durable_fact")
             self.repository.insert_personal_item(self.collection_id, update["proposed_node_id"], chunks[0], item, "current", update["existing_item_id"])
             self._refresh_node(update["proposed_node_id"])
         return update

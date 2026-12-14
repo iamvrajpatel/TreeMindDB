@@ -6,7 +6,7 @@ from app.services.chat_memory import ChatMemoryService
 from app.services.memory import ClusterLabeler, MemoryAgent
 
 class FakeModel:
-    def generate(self, prompt):
+    def generate(self, prompt, **_):
         if "Extract only durable memory" in prompt: return '[{"kind":"fact","topic":"Testing","content":"Uses a synchronized memory tree."}]'
         if "Create a JSON object" in prompt: return '{"label":"Testing","summary":"Information about synchronized memory testing."}'
         return "The synchronized memory tree is ready."

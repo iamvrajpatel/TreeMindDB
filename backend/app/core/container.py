@@ -18,20 +18,22 @@ from app.services.personal_knowledge import PersonalKnowledgeService
 from app.services.personal_assistant import PersonalAssistantService
 from app.services.context_memory import ActiveContextService
 from app.services.context_assistant import ContextFirstAssistant
+from app.services.usage import RepositoryUsageRecorder, UsageService
 from dataclasses import replace
 
 class Container:
     def __init__(self, data_dir:str | None = None, settings: Settings | None = None, openai_client_factory=None):
         self.settings=settings or Settings.load(); path=Path(data_dir) if data_dir else self.settings.data_dir; path.mkdir(parents=True,exist_ok=True)
         self.repository=SqliteTreeRepository(str(path/"treemind.db"))
+        self.usage_recorder=RepositoryUsageRecorder(self.repository)
         self.openai_client = None
         self.embedding_status={"mode":"demo","reason":"No semantic embedding provider configured"}
         # Explicit data directories are used by the deterministic demo/test
         # adapter. The normal application runtime (no override) uses Ollama.
         if self.settings.openai_api_key:
             self.openai_client = self._create_openai_client(openai_client_factory)
-            self.embeddings = OpenAIEmbeddingProvider(self.openai_client)
-            self.generation = OpenAIResponsesGenerationProvider(self.openai_client, self.settings.openai_model)
+            self.embeddings = OpenAIEmbeddingProvider(self.openai_client, usage_recorder=self.usage_recorder)
+            self.generation = OpenAIResponsesGenerationProvider(self.openai_client, self.settings.openai_model, self.usage_recorder)
             self.embedding_status = {"mode":"semantic","reason":None}
         elif self.settings.ollama_embedding_model and data_dir is None:
             try:
@@ -69,6 +71,12 @@ class Container:
         # capture the embedding provider.
         self.personal_collection=self._embedding_collection("personal-knowledge",branching_factor=3,max_leaf_size=4,minimum_split_size=2)
         self.context_collection=self._embedding_collection("active-context")
+        self.usage=UsageService(
+            self.repository,
+            self.personal_collection.id,
+            self.context_collection.id,
+            self.settings.openai_model,
+        )
         self.ingestion.embedding=self.embeddings
         self.retrieval.embedding=self.embeddings
         self.memory_agent=MemoryAgent(self.generation); self.labeler=ClusterLabeler(self.generation)

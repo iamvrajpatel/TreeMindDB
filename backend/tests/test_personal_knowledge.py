@@ -28,7 +28,7 @@ def test_personal_knowledge_creates_branch_retrieves_and_requires_conflict_confi
     assert update and container.repository.current_personal_item(container.personal_collection.id,"project:treeminddb:purpose")["content"] == "TreeMindDB is a project tracker."
 
 class ResumeGeneration:
-    def generate(self, prompt):
+    def generate(self, prompt, **_):
         return '[{"path":["Experience & Skills","Backend"],"kind":"experience","topic":"Python","content":"The owner has professional Python backend experience.","fact_key":"experience:python-backend"},{"path":["Projects","TreeMindDB"],"kind":"project","topic":"TreeMindDB","content":"The owner is building TreeMindDB.","fact_key":"project:treeminddb"}]'
 
 def test_resume_source_is_retained_and_split_into_atomic_facts(tmp_path):

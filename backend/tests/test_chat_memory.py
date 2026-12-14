@@ -4,7 +4,7 @@ from app.services.chat_memory import ChatMemoryService
 from app.services.memory import ClusterLabeler, MemoryAgent
 
 class FakeLocalModel:
-    def generate(self, prompt: str) -> str:
+    def generate(self, prompt: str, **_) -> str:
         if "Extract only durable memory" in prompt:
             return '[{"kind":"preference","topic":"Database design","content":"Prefers a tree-based vector database."}]'
         if "Create a JSON object" in prompt:
