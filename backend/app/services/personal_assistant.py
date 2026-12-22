@@ -2,11 +2,15 @@ from __future__ import annotations
 from collections.abc import Iterator
 
 class PersonalAssistantService:
-    def __init__(self, knowledge): self.knowledge=knowledge
+    def __init__(self, knowledge, answerer):
+        self.knowledge = knowledge
+        self.answerer = answerer
+
     def stream(self, message: str, top_k: int = 5) -> Iterator[dict]:
         job_id=self.knowledge.repository.create_memory_job(self.knowledge.collection_id)
         yield {"event":"retrieval_started","job_id":job_id,"status":"Searching your personal knowledge"}
-        answer,retrieval=self.knowledge.answer(message,top_k)
+        retrieval = self.knowledge.retrieve(message, top_k)
+        answer = self.answerer.answer(message, [], retrieval.hits)
         yield {"event":"laya_route_selected","job_id":job_id,"selected_node_ids":retrieval.selected_node_ids,"steps":retrieval.steps,"fallback":retrieval.fallback,"fallback_mode":"exact" if retrieval.fallback else None}
         yield {"event":"answer_ready","job_id":job_id,"answer":answer,"citations":[hit.item_id for hit in retrieval.hits]}
         try:

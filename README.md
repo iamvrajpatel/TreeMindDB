@@ -51,7 +51,7 @@ TreeMindDB has two complementary memory layers:
 
 Normal messages are added to active context and answered from active context plus a Laya-guided tree search. Durable knowledge is synchronized only when you click **Sync TreeMindDB**, start a **New conversation**, or the context reaches its rollover threshold. Synchronization is incremental: only turns after the previous sync checkpoint are processed.
 
-The tree has one shared **Current Context** root. Its dynamic child branches represent knowledge such as Profile, Projects, Experience & Skills, Preferences, Relationships, and automatically created categories. Every node has a concise description of what it contains, helping Laya make category decisions quickly.
+The tree has one shared **Current Context** root with exactly one **Profile** branch. Profile stores direct identity facts and an aggregate summary of the durable tree; its children represent Projects, Experience & Skills, Preferences, Relationships, Certifications, and automatically created categories. Every durable node has a concise description that is refreshed when its facts or descendants change, helping Laya make category decisions quickly.
 
 ## Architecture
 
@@ -114,10 +114,10 @@ At 90k tokens, TreeMind synchronizes the oldest 80k-token portion, then retains 
 flowchart TD
     CC[Current Context\nactive chat window]
     CC --> P[Profile]
-    CC --> PR[Projects]
-    CC --> ES[Experience & Skills]
-    CC --> PF[Preferences]
-    CC --> X[Dynamic category]
+    P --> PR[Projects]
+    P --> ES[Experience & Skills]
+    P --> PF[Preferences]
+    P --> X[Dynamic category]
     PR --> TM[TreeMindDB]
     ES --> PY[Python / Backend]
 ```

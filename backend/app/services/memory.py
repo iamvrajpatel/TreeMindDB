@@ -30,11 +30,11 @@ class MemoryAgent:
 class ClusterLabeler:
     def __init__(self, generation): self.generation=generation
     def label(self, notes: list[dict], depth: int) -> tuple[str,str]:
-        examples="; ".join(f"{n['topic']}: {n['content']}" for n in notes[:5])
+        examples="; ".join(f"{n['topic']}: {n['content']}" for n in notes[:12])
         if not examples: return ("Empty memory", "No durable memory notes in this node.")
         if isinstance(self.generation,UnavailableGenerationProvider):
             topic=notes[0]["topic"].strip() or "Chat memory"; return (topic[:60],f"Memory about {topic} ({len(notes)} notes).")
-        prompt=("Create a JSON object with `label` (max 6 words) and `summary` (one sentence) that describes these related chat memory notes. "
+        prompt=("Create a JSON object with `label` (max 6 words) and `summary` (one sentence) that describes these related knowledge items. "
                 f"Tree depth: {depth}. Notes: {examples}")
         try:
             parsed=json.loads(self.generation.generate(prompt, usage_category="tree_processing", usage_operation="node_label")); return (str(parsed["label"])[:60],str(parsed["summary"])[:280])

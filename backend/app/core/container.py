@@ -16,6 +16,7 @@ from app.services.chat_memory import ChatMemoryService
 from app.services.memory import MemoryAgent, ClusterLabeler
 from app.services.personal_knowledge import PersonalKnowledgeService
 from app.services.personal_assistant import PersonalAssistantService
+from app.services.personal_answer import PersonalAssistantAnswerer
 from app.services.context_memory import ActiveContextService
 from app.services.context_assistant import ContextFirstAssistant
 from app.services.usage import RepositoryUsageRecorder, UsageService
@@ -82,9 +83,10 @@ class Container:
         self.memory_agent=MemoryAgent(self.generation); self.labeler=ClusterLabeler(self.generation)
         self.chat_memory=ChatMemoryService(self.chat_memory_collection.id,self.retrieval,self.chat,self.ingestion,self.memory_agent,self.labeler,self.repository)
         self.personal_knowledge=PersonalKnowledgeService(self.personal_collection.id,self.repository,self.vectors,self.embeddings,self.laya,self.generation,self.labeler)
-        self.personal_assistant=PersonalAssistantService(self.personal_knowledge)
+        self.personal_answerer=PersonalAssistantAnswerer(self.generation)
+        self.personal_assistant=PersonalAssistantService(self.personal_knowledge,self.personal_answerer)
         self.active_context=ActiveContextService(self.context_collection.id,self.repository,self.vectors,self.embeddings,self.generation,self.settings.context_window_tokens,self.settings.context_retain_tokens)
-        self.context_assistant=ContextFirstAssistant(self.active_context,self.personal_knowledge,self.generation)
+        self.context_assistant=ContextFirstAssistant(self.active_context,self.personal_knowledge,self.personal_answerer)
 
     def _create_openai_client(self, factory):
         if factory is None:

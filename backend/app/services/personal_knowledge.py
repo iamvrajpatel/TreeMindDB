@@ -11,15 +11,21 @@ import numpy as np
 
 from app.domain.personal import PersonalSearchHit, PersonalSearchResult
 from app.rag.generation import UnavailableGenerationProvider
+from app.services.personal_tree import (
+    PROFILE_DESCRIPTION,
+    PROFILE_LABEL,
+    PersonalNodeDescriptionRefresher,
+    PersonalTreeLifecycle,
+)
 
-TOP_LEVEL = {
-    "Profile": "Identity, background, and enduring personal details.",
+CATEGORY_BRANCHES = {
     "Projects": "Active, planned, and completed personal projects.",
     "Experience & Skills": "Work history, skills, strengths, and learning.",
     "Certifications": "Credentials, courses, and qualifications.",
     "Relationships": "People and relationships explicitly shared by the owner.",
     "Preferences": "Preferences, routines, and working style.",
 }
+TOP_LEVEL = {PROFILE_LABEL: PROFILE_DESCRIPTION, **CATEGORY_BRANCHES}
 
 
 class KnowledgeCurator:
@@ -80,21 +86,14 @@ class PersonalKnowledgeService:
         self.collection_id, self.repository, self.vectors = collection_id, repository, vectors
         self.embedding, self.laya, self.generation, self.labeler = embedding, laya, generation, labeler
         self.curator = KnowledgeCurator(generation)
+        self.descriptions = PersonalNodeDescriptionRefresher(collection_id, repository, labeler)
+        self.lifecycle = PersonalTreeLifecycle(collection_id, repository, CATEGORY_BRANCHES)
         self.last_routing_events: list[dict] = []
         self.seed()
 
     def seed(self):
-        roots=[node for node in self.tree() if node.parent_id is None]
-        root=next((node for node in roots if node.label=="Current Context"),None)
-        if not root:
-            root=self.repository.create_personal_node(self.collection_id,None,"Current Context","The shared active 100k-token personal-assistant context window.",0,"context_root")
-            # Migrate the previous MVP root without losing category/fact IDs.
-            for legacy in [node for node in roots if node.id!=root.id]:
-                for child in self.repository.personal_children(self.collection_id,legacy.id):
-                    self.repository.reparent_personal_node(child.id,root.id,1)
-                self.repository.delete_personal_node(legacy.id)
-        for label, summary in TOP_LEVEL.items():
-            self.repository.create_personal_node(self.collection_id, root.id, label, summary, 1, "branch")
+        if self.lifecycle.ensure() and self.repository.all_personal_items(self.collection_id):
+            self.descriptions.refresh_all()
 
     def tree(self):
         return self.repository.personal_nodes(self.collection_id)
@@ -102,8 +101,16 @@ class PersonalKnowledgeService:
     def _root(self):
         return next(node for node in self.tree() if node.parent_id is None)
 
+    def _profile(self):
+        root = self._root()
+        return next(
+            node
+            for node in self.repository.personal_children(self.collection_id, root.id)
+            if node.label.casefold() == PROFILE_LABEL.casefold()
+        )
+
     def _node_path(self, path: list[str]):
-        current, created = self._root(), []
+        current, created = self._profile(), []
         for label in path:
             existing = next((node for node in self.repository.personal_children(self.collection_id, current.id) if node.label.lower() == label.lower()), None)
             if existing:
@@ -177,7 +184,7 @@ class PersonalKnowledgeService:
         return {"source_document_id": document_id, "items": items, "created_nodes": created, "added_item_ids": added, "pending_update_ids": pending, "routes": self.last_routing_events}
 
     def persist_items(self, items: list[dict], source_document_id: str | None = None, source_text: str = ""):
-        created_nodes, added, pending = [], [], []
+        created_nodes, added, pending, changed_node_ids = [], [], [], set()
         self.last_routing_events = []
         for item in items:
             item = {**item, "path": self._route_path(item["path"], item["content"])}
@@ -193,12 +200,15 @@ class PersonalKnowledgeService:
             offset = self.vectors.append(self.collection_id, self.embedding.embed([text]))[0]
             _, chunks = self.repository.insert_document(self.collection_id, "personal-fact.md", hashlib.sha256(text.encode()).hexdigest(), [(text, None, len(text.split()))], [offset], storage_kind="durable_fact")
             added.append(self.repository.insert_personal_item(self.collection_id, node.id, chunks[0], item, source_document_id=source_document_id, source_excerpt=source_text[:1200]))
-            self._refresh_node(node.id)
+            changed_node_ids.add(node.id)
+        self.descriptions.refresh(changed_node_ids)
         return created_nodes, added, pending
 
     def _route_path(self, proposed_path: list[str], content: str):
         """Laya selects an existing child or explicit create-new; it never invents facts."""
-        current, result = self._root(), []
+        current, result = self._profile(), []
+        if proposed_path and proposed_path[0].casefold() == PROFILE_LABEL.casefold():
+            proposed_path = proposed_path[1:]
         for level, proposed_label in enumerate(proposed_path):
             children = self.repository.personal_children(self.collection_id, current.id) if current else []
             exact = next((child for child in children if child.label.lower() == proposed_label.lower()), None)
@@ -226,14 +236,9 @@ class PersonalKnowledgeService:
                 current = None
         return result
 
-    def _refresh_node(self, node_id: str):
-        node = self.repository.personal_node(node_id)
-        records = self.repository.personal_items_for_nodes(self.collection_id, [node_id])
-        if records:
-            _, summary = self.labeler.label([{"topic": item["topic"], "content": item["content"]} for item in records], node.depth)
-            self.repository.update_personal_node_summary(node_id, summary)
-
     def confirm_update(self, update_id: str, approved: bool):
+        pending = self.repository.personal_update(update_id)
+        previous = self.repository.personal_item(pending["existing_item_id"]) if pending else None
         update = self.repository.resolve_personal_update(update_id, approved)
         if not update:
             return None
@@ -243,5 +248,5 @@ class PersonalKnowledgeService:
             offset = self.vectors.append(self.collection_id, self.embedding.embed([text]))[0]
             _, chunks = self.repository.insert_document(self.collection_id, "personal-fact.md", hashlib.sha256(text.encode()).hexdigest(), [(text, None, len(text.split()))], [offset], storage_kind="durable_fact")
             self.repository.insert_personal_item(self.collection_id, update["proposed_node_id"], chunks[0], item, "current", update["existing_item_id"])
-            self._refresh_node(update["proposed_node_id"])
+            self.descriptions.refresh([update["proposed_node_id"], *( [previous["node_id"]] if previous else [] )])
         return update
