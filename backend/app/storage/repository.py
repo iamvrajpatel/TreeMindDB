@@ -188,6 +188,23 @@ class SqliteTreeRepository:
         return item
     def reparent_personal_node(self, node_id: str, parent_id: str, depth: int):
         with self.conn:self.conn.execute("UPDATE personal_nodes SET parent_id=?,depth=?,updated_at=? WHERE id=?",(parent_id,depth,self._now(),node_id))
+    def reparent_personal_subtree(self, node_id: str, parent_id: str, depth: int):
+        """Move a branch and preserve correct depths for every descendant."""
+        row=self.conn.execute("SELECT depth FROM personal_nodes WHERE id=?",(node_id,)).fetchone()
+        if not row: return
+        delta=depth-row["depth"]
+        now=self._now()
+        with self.conn:
+            self.conn.execute("UPDATE personal_nodes SET parent_id=?,updated_at=? WHERE id=?",(parent_id,now,node_id))
+            self.conn.execute(
+                "WITH RECURSIVE descendants(id) AS ("
+                "SELECT id FROM personal_nodes WHERE id=? "
+                "UNION ALL "
+                "SELECT n.id FROM personal_nodes n JOIN descendants d ON n.parent_id=d.id"
+                ") UPDATE personal_nodes SET depth=depth+?,updated_at=? "
+                "WHERE id IN (SELECT id FROM descendants)",
+                (node_id,delta,now),
+            )
     def delete_personal_node(self, node_id: str):
         with self.conn:self.conn.execute("DELETE FROM personal_nodes WHERE id=?",(node_id,))
     def update_personal_node_summary(self, node_id: str, summary: str):
@@ -208,6 +225,15 @@ class SqliteTreeRepository:
     def current_personal_item(self, collection_id: str, fact_key: str):
         row=self.conn.execute("SELECT * FROM personal_items WHERE collection_id=? AND fact_key=? AND status='current' ORDER BY updated_at DESC LIMIT 1",(collection_id,fact_key)).fetchone()
         return dict(row) if row else None
+    def personal_item(self, item_id: str):
+        row=self.conn.execute("SELECT * FROM personal_items WHERE id=?",(item_id,)).fetchone()
+        return dict(row) if row else None
+    def move_personal_node_references(self, source_node_id: str, target_node_id: str) -> int:
+        """Preserve facts and pending proposals while merging/removing a branch."""
+        with self.conn:
+            facts=self.conn.execute("UPDATE personal_items SET node_id=?,updated_at=? WHERE node_id=?",(target_node_id,self._now(),source_node_id)).rowcount
+            self.conn.execute("UPDATE personal_updates SET proposed_node_id=? WHERE proposed_node_id=?",(target_node_id,source_node_id))
+        return facts
     def personal_items_for_nodes(self, collection_id: str, node_ids: list[str]):
         if not node_ids:return []
         p=','.join('?'*len(node_ids)); rows=self.conn.execute(f"SELECT p.*,v.id vector_id,v.offset FROM personal_items p JOIN vectors v ON v.chunk_id=p.chunk_id WHERE p.collection_id=? AND p.status='current' AND p.node_id IN ({p})",[collection_id,*node_ids])

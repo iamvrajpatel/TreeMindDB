@@ -4,8 +4,9 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "re
 import { Background, BaseEdge, Handle, Position, ReactFlow, getBezierPath, type EdgeProps, type EdgeTypes, type NodeProps, type NodeTypes } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
 import { API_BASE_URL, api } from "../lib/api";
+import { layoutPersonalTree, type LayoutTreeNode } from "../lib/tree-layout";
 
-type TreeNode = { id: string; parent_id: string | null; label: string; summary: string; depth: number; node_type: string };
+type TreeNode = LayoutTreeNode & { summary: string; depth: number; node_type: string };
 type Conversation = { id: string; title: string; active_tokens: number; profile_summary: string };
 type TraceEvent = { event: string; payload: unknown };
 type Turn = { role: "user" | "assistant"; text: string; sources?: string; pending?: string[]; traceId?: string };
@@ -84,9 +85,9 @@ export default function TreeMind() {
   const storagePath = useMemo(() => new Set(updatedIds.flatMap(ancestors)), [nodes, updatedIds]);
   const focusedSet = useMemo(() => focusedId ? new Set(ancestors(focusedId)) : new Set<string>(), [focusedId, nodes]);
   const flowNodes = useMemo(() => {
-    const groups = new Map<number, TreeNode[]>(); nodes.forEach(node => groups.set(node.depth, [...(groups.get(node.depth) || []), node]));
-    return nodes.map(node => { const group = groups.get(node.depth) || []; const index = group.indexOf(node); const root = !node.parent_id; const state = storagePath.has(node.id) ? "stored" : retrievalPath.has(node.id) ? "retrieved" : "";
-      return { id: node.id, type: "note", position: { x: root ? 615 : 65 + index * Math.min(230, 1260 / Math.max(1, group.length)), y: root ? 25 : 185 + (node.depth - 1) * 168 }, data: { label: node.label, summary: root ? `${conversation?.active_tokens?.toLocaleString() || 0} / ${windowTokens.toLocaleString()} tokens in this session` : node.summary, kind: node.node_type, metric: root ? "LIVE" : `L${node.depth}`, root, state, focused: focusedId === node.id, dimmed: !!focusedId && !focusedSet.has(node.id) && node.parent_id !== focusedId, onInspect: () => { setFocusedId(node.id); inspect(node.id); } } };
+    const positions = layoutPersonalTree(nodes);
+    return nodes.map(node => { const root = !node.parent_id; const state = storagePath.has(node.id) ? "stored" : retrievalPath.has(node.id) ? "retrieved" : "";
+      return { id: node.id, type: "note", position: positions.get(node.id) || { x: 0, y: 25 }, data: { label: node.label, summary: root ? `${conversation?.active_tokens?.toLocaleString() || 0} / ${windowTokens.toLocaleString()} tokens in this session` : node.summary, kind: node.node_type, metric: root ? "LIVE" : `L${node.depth}`, root, state, focused: focusedId === node.id, dimmed: !!focusedId && !focusedSet.has(node.id) && node.parent_id !== focusedId, onInspect: () => { setFocusedId(node.id); inspect(node.id); } } };
     });
   }, [nodes, retrievalPath, storagePath, conversation, windowTokens, focusedId, focusedSet]);
   const flowEdges = useMemo(() => nodes.filter(node => node.parent_id).map(node => { const retrieved = retrievalPath.has(node.id) && retrievalPath.has(node.parent_id!); const stored = storagePath.has(node.id) && storagePath.has(node.parent_id!); return { id: `${node.parent_id}-${node.id}`, source: node.parent_id!, target: node.id, sourceHandle: "out", targetHandle: "in", type: "energy", data: { mode: stored ? "stored" : retrieved ? "retrieved" : "idle" } }; }), [nodes, retrievalPath, storagePath]);
