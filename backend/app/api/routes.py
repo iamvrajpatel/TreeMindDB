@@ -1,6 +1,6 @@
 from __future__ import annotations
 import asyncio,json,os
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from app.core.container import Container
 from app.domain.models import SearchMode
@@ -17,7 +17,7 @@ def missing(exc:Exception):
 @router.get("/health")
 def health(c:Container=Depends(container)): return {"status":"ok","embedding_model":c.embeddings.model_id,"embedding":c.embedding_status,"laya_available":c.laya.available}
 @router.get("/models/status")
-def models(c:Container=Depends(container)): return {"embedding":{"id":c.embeddings.model_id,"dimension":c.embeddings.dimension,**c.embedding_status},"laya":{"available":c.laya.available,"state":c.laya.state,"reason":c.laya.reason,"device":c.settings.laya_device or "auto"},"generation":{"configured":not isinstance(c.generation,UnavailableGenerationProvider),"provider":getattr(c.generation,"provider_name",c.generation.__class__.__name__),"model":getattr(c.generation,"model_id",None)},"migrated_collection_ids":c.migrated_collections}
+def models(c:Container=Depends(container)): return {"embedding":{"id":c.embeddings.model_id,"dimension":c.embeddings.dimension,**c.embedding_status},"laya":{"available":c.laya.available,"state":c.laya.state,"reason":c.laya.reason,"device":getattr(c.laya,"device",c.settings.laya_device) or "auto"},"generation":{"configured":not isinstance(c.generation,UnavailableGenerationProvider),"provider":getattr(c.generation,"provider_name",c.generation.__class__.__name__),"model":getattr(c.generation,"model_id",None)},"migrated_collection_ids":c.migrated_collections}
 @router.get("/config")
 def config(): return {"cors_origins":os.getenv("CORS_ORIGINS","http://localhost:3000"),"max_upload_bytes":25*1024*1024}
 @router.get("/usage")
@@ -32,20 +32,26 @@ def personal_tree(c:Container=Depends(container)): return c.personal_knowledge.t
 @router.post("/personal-tree/sources/text",status_code=201)
 def ingest_personal_source(payload:TextIngest,c:Container=Depends(container)):
     """Explicit source ingestion for pasted resumes and long-lived documents."""
-    return c.personal_knowledge.ingest_source(payload.text,payload.name)
+    if payload.conversation_id and not c.repository.conversation(payload.conversation_id): raise HTTPException(404,"Conversation not found")
+    return c.personal_knowledge.ingest_source(payload.text,payload.name,payload.conversation_id)
 @router.post("/personal-tree/sources/upload",status_code=201)
-async def upload_personal_source(file:UploadFile=File(...),c:Container=Depends(container)):
+async def upload_personal_source(file:UploadFile=File(...),conversation_id:str|None=Form(None),c:Container=Depends(container)):
+    if conversation_id and not c.repository.conversation(conversation_id): raise HTTPException(404,"Conversation not found")
     content=await file.read()
     if len(content)>25*1024*1024: raise HTTPException(413,"Upload exceeds 25 MB limit")
     name=file.filename or "upload.txt"
     pages=c.ingestion.extractor.extract(content,name)
     text="\n\n".join(page for page,_ in pages)
     if not text.strip(): raise HTTPException(422,"No extractable text found")
-    return c.personal_knowledge.ingest_source(text,name)
+    return c.personal_knowledge.ingest_source(text,name,conversation_id)
 @router.get("/conversations")
 def conversations(c:Container=Depends(container)): return c.repository.conversations()
 @router.post("/conversations",status_code=201)
 def create_conversation(c:Container=Depends(container)): return c.repository.create_conversation()
+@router.delete("/conversations/{conversation_id}")
+def delete_conversation(conversation_id:str,c:Container=Depends(container)):
+    try:return c.conversation_history.delete(conversation_id)
+    except KeyError: raise HTTPException(404,"Conversation not found")
 @router.get("/conversations/{conversation_id}/sync-status")
 def sync_status(conversation_id:str,c:Container=Depends(container)): return c.repository.conversation_sync_status(conversation_id)
 @router.post("/conversations/{conversation_id}/sync/stream")

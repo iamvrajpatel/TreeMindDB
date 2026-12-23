@@ -96,7 +96,7 @@ print(result["routing"])
 PY
 ```
 
-For a CPU-only machine, Laya can be created with `device="cpu"`; it will be slower. GPU-capable PyTorch installations should follow the PyTorch selector for the correct CUDA/driver combination before installing Laya.
+For a CPU-only machine, set `LAYA_DEVICE=cpu`; it will be slower. On a CUDA-capable machine, set `LAYA_DEVICE=cuda` (not `gpu`). TreeMind also accepts the legacy `gpu` value and normalizes it to `cuda` when available. GPU-capable PyTorch installations should follow the PyTorch selector for the correct CUDA/driver combination before installing Laya.
 
 ## 4. Configure the local fallback
 

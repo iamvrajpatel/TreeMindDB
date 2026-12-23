@@ -13,6 +13,7 @@ class CollectionCreate(BaseModel):
 class TextIngest(BaseModel):
     name: str = Field(default="pasted-text.txt",max_length=255)
     text: str = Field(min_length=1,max_length=5_000_000)
+    conversation_id: str | None = None
 
 class SearchRequest(BaseModel):
     query: str = Field(min_length=1,max_length=10000)
