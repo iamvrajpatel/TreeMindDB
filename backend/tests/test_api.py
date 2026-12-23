@@ -44,6 +44,24 @@ def test_chat_memory_status_and_tree_are_available(tmp_path):
     config=client.app.state.container.chat_memory_collection
     assert config.max_leaf_size == 4 and config.branching_factor == 3
 
+def test_delete_conversation_removes_chat_history_but_keeps_tree_available(tmp_path):
+    app=create_app(str(tmp_path)); client=TestClient(app)
+    conversation=client.post("/api/v1/conversations").json()
+    app.state.container.active_context.append(conversation["id"],"user","Delete this chat history.")
+    response=client.delete(f"/api/v1/conversations/{conversation['id']}")
+    assert response.status_code == 200 and response.json()["deleted_segments"] == 1
+    assert client.get(f"/api/v1/conversations/{conversation['id']}/context").status_code == 404
+    assert client.get("/api/v1/personal-tree").status_code == 200
+
+def test_sync_status_reports_unsynced_context_count(tmp_path):
+    app=create_app(str(tmp_path)); client=TestClient(app)
+    conversation=client.post("/api/v1/conversations").json()
+    app.state.container.active_context.append(conversation["id"],"user","Keep this unsynced for now.")
+    status=client.get(f"/api/v1/conversations/{conversation['id']}/sync-status")
+    assert status.status_code == 200
+    assert status.json()["last_sequence"] == 0
+    assert status.json()["unsynced_count"] == 1
+
 def test_chat_stream_reports_memory_job_and_tree_completion(tmp_path):
     app=create_app(str(tmp_path)); container=app.state.container; model=FakeModel()
     container.generation=model; container.chat=ChatService(container.retrieval,model); container.memory_agent=MemoryAgent(model); container.labeler=ClusterLabeler(model)

@@ -173,12 +173,12 @@ class PersonalKnowledgeService:
         hits = [PersonalSearchHit(records[index]["id"], records[index]["node_id"], records[index]["topic"], records[index]["content"], records[index]["kind"], float(scores[index])) for index in ordered]
         return PersonalSearchResult(hits, [node_id for step in steps for node_id in step["selected"]], steps, fallback)
 
-    def persist_source(self, source_text: str, source_name: str):
+    def persist_source(self, source_text: str, source_name: str, conversation_id: str | None = None):
         offset = self.vectors.append(self.collection_id, self.embedding.embed([source_text[:12000]]))[0]
-        return self.repository.insert_document(self.collection_id, source_name[:255], hashlib.sha256(source_text.encode()).hexdigest(), [(source_text, None, max(1, len(source_text.split())))], [offset])[0]
+        return self.repository.insert_document(self.collection_id, source_name[:255], hashlib.sha256(source_text.encode()).hexdigest(), [(source_text, None, max(1, len(source_text.split())))], [offset], conversation_id=conversation_id)[0]
 
-    def ingest_source(self, source_text: str, source_name: str = "chat-message.txt"):
-        document_id = self.persist_source(source_text, source_name)
+    def ingest_source(self, source_text: str, source_name: str = "chat-message.txt", conversation_id: str | None = None):
+        document_id = self.persist_source(source_text, source_name, conversation_id)
         items = self.curator.extract(source_text)
         created, added, pending = self.persist_items(items, document_id, source_text)
         return {"source_document_id": document_id, "items": items, "created_nodes": created, "added_item_ids": added, "pending_update_ids": pending, "routes": self.last_routing_events}

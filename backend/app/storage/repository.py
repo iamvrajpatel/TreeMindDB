@@ -8,7 +8,7 @@ from app.domain.models import CollectionConfig, TreeNode, NodeType
 SCHEMA = """
 PRAGMA foreign_keys=ON;
 CREATE TABLE IF NOT EXISTS collections (id TEXT PRIMARY KEY,name TEXT UNIQUE NOT NULL,config TEXT NOT NULL,created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,name TEXT NOT NULL,content_hash TEXT NOT NULL,storage_kind TEXT NOT NULL DEFAULT 'source',created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS documents (id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,name TEXT NOT NULL,content_hash TEXT NOT NULL,storage_kind TEXT NOT NULL DEFAULT 'source',conversation_id TEXT,created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS chunks (id TEXT PRIMARY KEY,document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,text TEXT NOT NULL,position INTEGER NOT NULL,page INTEGER,token_count INTEGER NOT NULL,metadata TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vectors (id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,chunk_id TEXT NOT NULL REFERENCES chunks(id) ON DELETE CASCADE,offset INTEGER NOT NULL,active INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS nodes (id TEXT PRIMARY KEY,collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,parent_id TEXT,node_type TEXT NOT NULL,depth INTEGER NOT NULL,child_ids TEXT NOT NULL,centroid TEXT NOT NULL,vector_count INTEGER NOT NULL,document_count INTEGER NOT NULL,radius REAL NOT NULL,summary TEXT NOT NULL,label TEXT);
@@ -43,6 +43,7 @@ class SqliteTreeRepository:
             self.conn.execute("ALTER TABLE documents ADD COLUMN storage_kind TEXT NOT NULL DEFAULT 'source'")
             self.conn.execute("UPDATE documents SET storage_kind='durable_fact' WHERE name='personal-fact.md'")
             self.conn.execute("UPDATE documents SET storage_kind='active_context' WHERE name='active-context.md'")
+        if "conversation_id" not in document_columns:self.conn.execute("ALTER TABLE documents ADD COLUMN conversation_id TEXT")
     @staticmethod
     def _now(): return datetime.now(timezone.utc).isoformat()
     def create_collection(self, name: str, **config) -> CollectionConfig:
@@ -66,10 +67,10 @@ class SqliteTreeRepository:
         return collection
     def get_collection(self, collection_id: str):
         row = self.conn.execute("SELECT config FROM collections WHERE id=?", (collection_id,)).fetchone(); return CollectionConfig(**json.loads(row[0])) if row else None
-    def insert_document(self, collection_id: str, name: str, content_hash: str, chunks: list[tuple[str,int|None,int]], offsets: list[int], storage_kind: str = "source") -> tuple[str, list[str]]:
+    def insert_document(self, collection_id: str, name: str, content_hash: str, chunks: list[tuple[str,int|None,int]], offsets: list[int], storage_kind: str = "source", conversation_id: str | None = None) -> tuple[str, list[str]]:
         doc_id = str(uuid.uuid4()); ids=[]
         with self.conn:
-            self.conn.execute("INSERT INTO documents (id,collection_id,name,content_hash,storage_kind,created_at) VALUES (?,?,?,?,?,?)", (doc_id,collection_id,name,content_hash,storage_kind,self._now()))
+            self.conn.execute("INSERT INTO documents (id,collection_id,name,content_hash,storage_kind,conversation_id,created_at) VALUES (?,?,?,?,?,?,?)", (doc_id,collection_id,name,content_hash,storage_kind,conversation_id,self._now()))
             for pos, ((text,page,tokens), offset) in enumerate(zip(chunks, offsets)):
                 chunk_id, vector_id = str(uuid.uuid4()), str(uuid.uuid4()); ids.append(chunk_id)
                 self.conn.execute("INSERT INTO chunks VALUES (?,?,?,?,?,?,?)", (chunk_id,doc_id,text,pos,page,tokens,"{}"))
@@ -145,6 +146,29 @@ class SqliteTreeRepository:
             # Preserve vector bytes for crash-safe append storage; remove references atomically.
             self.conn.execute("DELETE FROM documents WHERE id=?",(document_id,))
         return True
+    def delete_conversation_history(self, conversation_id: str):
+        conversation=self.conn.execute("SELECT * FROM conversations WHERE id=?",(conversation_id,)).fetchone()
+        if not conversation:return None
+        segment_count=self.conn.execute("SELECT COUNT(*) FROM context_segments WHERE conversation_id=?",(conversation_id,)).fetchone()[0]
+        trace_count=self.conn.execute("SELECT COUNT(*) FROM operation_traces WHERE conversation_id=?",(conversation_id,)).fetchone()[0]
+        document_rows=self.conn.execute(
+            "SELECT DISTINCT d.id,d.collection_id FROM documents d "
+            "WHERE d.conversation_id=? OR d.id IN ("
+            "SELECT c.document_id FROM context_segments s JOIN chunks c ON c.id=s.chunk_id WHERE s.conversation_id=?"
+            ")",(conversation_id,conversation_id)
+        ).fetchall()
+        document_ids=[row["id"] for row in document_rows]
+        collection_ids=sorted({row["collection_id"] for row in document_rows})
+        with self.conn:
+            if document_ids:
+                placeholders=",".join("?"*len(document_ids))
+                self.conn.execute(f"UPDATE personal_items SET source_document_id=NULL WHERE source_document_id IN ({placeholders})",document_ids)
+                self.conn.execute(f"DELETE FROM documents WHERE id IN ({placeholders})",document_ids)
+            self.conn.execute("DELETE FROM operation_traces WHERE conversation_id=?",(conversation_id,))
+            self.conn.execute("DELETE FROM conversations WHERE id=?",(conversation_id,))
+        return {"conversation_id":conversation_id,"deleted_segments":segment_count,"deleted_traces":trace_count,"deleted_document_ids":document_ids,"collection_ids":collection_ids}
+    def update_vector_offsets(self, collection_id: str, offsets: dict[str,int]):
+        with self.conn:self.conn.executemany("UPDATE vectors SET offset=? WHERE id=? AND collection_id=?",((offset,vector_id,collection_id) for vector_id,offset in offsets.items()))
     def save_memory_notes(self, collection_id: str, notes: list[dict], chunk_ids: list[str]) -> list[dict]:
         saved=[]
         with self.conn:
@@ -287,7 +311,12 @@ class SqliteTreeRepository:
         return [dict(row) for row in self.conn.execute("SELECT * FROM context_segments WHERE conversation_id=? AND active=1 AND sequence>? ORDER BY sequence",(conversation_id,last))]
     def conversation_sync_status(self, conversation_id: str):
         row=self.conn.execute("SELECT * FROM conversation_syncs WHERE conversation_id=?",(conversation_id,)).fetchone()
-        return dict(row) if row else {"conversation_id":conversation_id,"last_sequence":0,"status":"idle"}
+        status=dict(row) if row else {"conversation_id":conversation_id,"last_sequence":0,"status":"idle"}
+        status["unsynced_count"]=self.conn.execute(
+            "SELECT COUNT(*) FROM context_segments WHERE conversation_id=? AND active=1 AND sequence>?",
+            (conversation_id,status["last_sequence"]),
+        ).fetchone()[0]
+        return status
     def mark_conversation_synced(self, conversation_id: str, sequence: int, status: str = "complete"):
         with self.conn:self.conn.execute("INSERT INTO conversation_syncs (conversation_id,last_sequence,status,updated_at) VALUES (?,?,?,?) ON CONFLICT(conversation_id) DO UPDATE SET last_sequence=excluded.last_sequence,status=excluded.status,updated_at=excluded.updated_at",(conversation_id,sequence,status,self._now()))
     def recent_context_records(self, conversation_id: str, limit: int = 4):

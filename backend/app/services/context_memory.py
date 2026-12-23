@@ -27,7 +27,7 @@ class ActiveContextService:
         return self.repository.conversation(conversation_id) or self.repository.create_conversation()
     def append(self, conversation_id: str, role: str, text: str):
         count=self.counter.count(text); vector=self.embedding.embed([text]); offset=self.vectors.append(self.collection_id,vector)[0]
-        _,chunks=self.repository.insert_document(self.collection_id,"active-context.md",hashlib.sha256((conversation_id+role+text).encode()).hexdigest(),[(text,None,count)],[offset],storage_kind="active_context")
+        _,chunks=self.repository.insert_document(self.collection_id,"active-context.md",hashlib.sha256((conversation_id+role+text).encode()).hexdigest(),[(text,None,count)],[offset],storage_kind="active_context",conversation_id=conversation_id)
         segment_id=self.repository.add_context_segment(conversation_id,chunks[0],role,text,count)
         conversation=self.repository.conversation(conversation_id); self.repository.update_conversation(conversation_id,active_tokens=conversation.active_tokens+count)
         return segment_id,count

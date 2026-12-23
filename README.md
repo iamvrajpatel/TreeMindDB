@@ -49,9 +49,11 @@ TreeMindDB has two complementary memory layers:
 | Active context | The current conversation’s working memory, used for recent details and immediate replies. | Up to the configured context window. |
 | Personal knowledge tree | Durable, structured descriptions and atomic facts grouped into meaningful categories. | Persistent SQLite metadata plus local vectors. |
 
-Normal messages are added to active context and answered from active context plus a Laya-guided tree search. Durable knowledge is synchronized only when you click **Sync TreeMindDB**, start a **New conversation**, or the context reaches its rollover threshold. Synchronization is incremental: only turns after the previous sync checkpoint are processed.
+Normal messages are added to active context and answered from active context plus a Laya-guided tree search. Laya also distinguishes explicit store-to-tree commands from questions: a command such as “add this information to the tree” extracts durable facts from active user messages and immediately writes them to the relevant branch. Other durable knowledge is synchronized when you click **Sync TreeMindDB**, start a **New conversation**, or the context reaches its rollover threshold. Synchronization is incremental: only turns after the previous sync checkpoint are processed.
 
 The tree has one shared **Current Context** root with exactly one **Profile** branch. Profile stores direct identity facts and an aggregate summary of the durable tree; its children represent Projects, Experience & Skills, Preferences, Relationships, Certifications, and automatically created categories. Every durable node has a concise description that is refreshed when its facts or descendants change, helping Laya make category decisions quickly.
+
+Use **Delete chat** in the assistant drawer to permanently remove the selected conversation's active and archived messages, activity traces, and documents linked to that chat. Personal-tree facts are deliberately retained; source links to a removed chat document are cleared while the stored fact remains available.
 
 ## Architecture
 
@@ -93,10 +95,16 @@ sequenceDiagram
     U->>UI: Send message
     UI->>A: context-assistant SSE
     A->>A: Add turn to active context
+    A->>L: Select answer or store-current-context tool
+    alt Store command
+        A->>T: Extract user context and write routed facts
+        A-->>UI: Stored-facts confirmation + tree refresh
+    else Question
     A->>T: Semantic tree candidates
     A->>L: Choose relevant branches
     L-->>A: Typed branch choice / fallback
     A-->>UI: Cyan retrieval path + answer
+    end
 
     U->>UI: Manual Sync or New Chat
     UI->>A: Sync unsynced turns
